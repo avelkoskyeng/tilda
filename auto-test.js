@@ -1,4 +1,3 @@
-<script>
 (() => {
     'use strict';
 
@@ -1020,4 +1019,3 @@ function setField(form, fieldNames, value, phoneType = null) {
         window.cp_tpl.debug();
     }
 })();
-</script>
