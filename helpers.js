@@ -4289,3 +4289,84 @@ waitForZoneJs().then((zoneReady) => {
     ? document.addEventListener('DOMContentLoaded', init, { once: true })
     : init();
 })();
+
+/*
+ * Tilda custom fields compatibility patch — 2026-12-16
+ * Candidate workaround: excludes tildaspec-elemid from the native POST.
+ * Load after Tilda scripts, or from the shared helpers.js / project head.
+ * Preserves the native submit path and browser validation.
+ * Changes server-side schema validation; test on a single page first.
+ * Roll back: window.cpTildaCustomFieldsCompat.disable()
+ */
+(function (window, document) {
+  'use strict';
+  if (window.cpTildaCustomFieldsCompat) return;
+  var enabled = true;
+  var original = null;
+  var wrapped = null;
+  var timer = null;
+  var attempts = 0;
+
+  function install() {
+    var api = window.tildaForm;
+    if (!enabled || !api || typeof api.send !== 'function') return false;
+    if (api.send === wrapped) return true;
+    original = api.send;
+    var send = original;
+    wrapped = function () {
+      var form = arguments[0];
+      if (form && !form.querySelectorAll && form[0]) form = form[0];
+      if (!enabled || !form || !form.querySelectorAll) return send.apply(this, arguments);
+      var inputs = Array.prototype.slice.call(
+        form.querySelectorAll('input[name="tildaspec-elemid"]')
+      );
+      var previous = inputs.map(function (input) {
+        return { input: input, disabled: input.disabled };
+      });
+      // The current native send() serializes and sends synchronously.
+      // Disabling avoids removing/reinserting nodes and triggering DOM observers.
+      inputs.forEach(function (input) { input.disabled = true; });
+      try {
+        return send.apply(this, arguments);
+      } finally {
+        previous.forEach(function (item) { item.input.disabled = item.disabled; });
+      }
+    };
+    api.send = wrapped;
+    return true;
+  }
+  function stopWaiting() {
+    if (timer !== null) { window.clearInterval(timer); timer = null; }
+  }
+  function start() {
+    enabled = true;
+    stopWaiting();
+    if (install()) return;
+    attempts = 0;
+    timer = window.setInterval(function () {
+      attempts += 1;
+      if (install()) stopWaiting();
+      else if (attempts >= 240) {
+        stopWaiting();
+        if (window.console) window.console.warn('[cpTildaCustomFieldsCompat] tildaForm.send was not loaded.');
+      }
+    }, 250);
+  }
+  window.cpTildaCustomFieldsCompat = {
+    version: '0.1.0',
+    enable: start,
+    disable: function () {
+      enabled = false;
+      stopWaiting();
+      if (window.tildaForm && window.tildaForm.send === wrapped) window.tildaForm.send = original;
+    },
+    status: function () {
+      return {
+        enabled: enabled,
+        installed: !!(wrapped && window.tildaForm && window.tildaForm.send === wrapped),
+        waiting: timer !== null
+      };
+    }
+  };
+  start();
+})(window, document);
